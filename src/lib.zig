@@ -101,8 +101,6 @@ fn InputType(input_type: type) type {
 
 		pub const Self = @This();
 		pub const SubType: type = Coerced;
-		pub const SubTypeEnum: Simple = simple;
-		pub const Int: type = if (array_len > 0) comptime_int else usize;
 		pub const len: comptime_int = array_len;
 		pub const array: bool = array_len > 0;
 
@@ -299,16 +297,20 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) !Result {
 	}
 }
 
-pub const TrunkOpts = struct {
+// Also run `.deinit()`.
+pub fn iteratorInit(comptime Opts: IteratorOpts, alloc: Allocator, io: Io, input: anytype) !Iterator(@TypeOf(input), Opts) {
+	const T = Iterator(@TypeOf(input), Opts);
+	return T.init(alloc, io, input);
+}
+
+pub const IteratorOpts = struct {
 	/// store names for each directory in iterator.
 	store_names: bool = false,
 	/// directory results will be deferred until they end, implies use_names.
-	dirs_emit_on_exit: bool = false
+	dirs_emit_on_exit: bool = false,
 };
 
-// I think zig is not smart enough to let me use runtime anytype here.
-/// T must be same type as Compare()'s input.
-pub fn TrunkIterator(T: type, comptime Opts: TrunkOpts) type {
+pub fn Iterator(T: type, comptime Opts: IteratorOpts) type {
 	const using_names = if (Opts.dirs_emit_on_exit or Opts.store_names) true else false;
 
 	const In = comptime InputType(T);

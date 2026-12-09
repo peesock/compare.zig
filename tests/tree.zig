@@ -13,14 +13,14 @@ const alloc = tst.allocator;
 const print = std.debug.print;
 
 const Cmp = @import("cmp");
-const TrunkIterator = Cmp.TrunkIterator;
+const iteratorInit = Cmp.iteratorInit;
 
 var Work: Io.Dir = undefined;
-const default_opts = Cmp.TrunkOpts {
+const default_opts = Cmp.IteratorOpts {
 	.store_names = true
 };
 /// Create TrunkIterator and iterate through it with `func` and `data` all at once.
-pub fn iterateAll (names: anytype, comptime opts: Cmp.TrunkOpts, comptime func: anytype, data: anytype) anyerror!void {
+pub fn iterateAll (names: anytype, comptime opts: Cmp.IteratorOpts, comptime func: anytype, data: anytype) anyerror!void {
 	const funcType = @TypeOf(func);
 	if (@typeInfo(funcType) != .@"fn") @compileError("func should be a function.");
 
@@ -31,7 +31,7 @@ pub fn iterateAll (names: anytype, comptime opts: Cmp.TrunkOpts, comptime func: 
 	if (funcType != Func) @compileError("func parameters are wrong.");
 
 	const args = .{.dir = Work, .names = names};
-	var iter = try TrunkIterator(@TypeOf(args), opts).init(alloc, io, args);
+	var iter = try iteratorInit(opts, alloc, io, args);
 	defer iter.deinit();
 	while (true) {
 		const out = try iter.next() orelse break;
@@ -102,7 +102,7 @@ fn makeSet(stuff: []const PathToResultTag) !Set {
 	return set;
 }
 
-fn iterateTest(paths: anytype, comptime opts: Cmp.TrunkOpts, results: []const PathToResultTag) !void {
+fn iterateTest(paths: anytype, comptime opts: Cmp.IteratorOpts, results: []const PathToResultTag) !void {
 	var set = try makeSet(results);
 	defer set.deinit();
 	try iterateAll(paths, opts, treeTest, &set);
