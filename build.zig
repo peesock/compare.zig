@@ -9,22 +9,33 @@ pub fn build(b: *std.Build) void {
 	const target = b.standardTargetOptions(.{});
 	const optimize = b.standardOptimizeOption(.{});
 
-	const mod = b.addModule("cmp", .{
-		.root_source_file = b.path("src/lib.zig"),
+	const utils = b.addModule("utils", .{
+		.root_source_file = b.path("src/utils.zig"),
 		.target = target,
 		.optimize = optimize,
 		.link_libc = link_libc,
 	});
 
+	const lib = b.addModule("cmp", .{
+		.root_source_file = b.path("src/lib.zig"),
+		.target = target,
+		.optimize = optimize,
+		.link_libc = link_libc,
+		.imports = &.{
+			.{ .name = "utils", .module = utils },
+		},
+	});
+
 	const exe = b.addExecutable(.{
-		.name = "dedupe",
+		.name = "comparer",
 		.root_module = b.createModule(.{
 			.root_source_file = b.path("src/main.zig"),
 			.target = target,
 			.optimize = optimize,
 			.link_libc = link_libc,
 			.imports = &.{
-				.{ .name = "cmp", .module = mod },
+				.{ .name = "cmp", .module = lib },
+				.{ .name = "utils", .module = utils },
 			},
 		}),
 	});
@@ -47,7 +58,7 @@ pub fn build(b: *std.Build) void {
 			.optimize = optimize,
 			.link_libc = link_libc,
 			.imports = &.{
-				.{ .name = "cmp", .module = mod },
+				.{ .name = "cmp", .module = lib },
 			},
 		}),
 		.test_runner = .{
@@ -63,7 +74,7 @@ pub fn build(b: *std.Build) void {
 			.optimize = optimize,
 			.link_libc = link_libc,
 			.imports = &.{
-				.{ .name = "cmp", .module = mod },
+				.{ .name = "cmp", .module = lib },
 			},
 		}),
 		.test_runner = .{

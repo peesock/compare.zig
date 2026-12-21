@@ -60,6 +60,24 @@ fn tupleArrayLen(comptime T: type) ?comptime_int {
 	return null;
 }
 
+pub fn enumIndex(e: anytype) usize {
+	comptime var T = @TypeOf(e);
+	const info = @typeInfo(T);
+	const info2 = if (info == .@"enum") info.@"enum"
+		else if (info == .@"union")
+			if (info.@"union".tag_type) |tag| b: {
+				T = tag;
+				break :b @typeInfo(tag).@"enum";
+			}
+		else @compileError("not enum or tagged union.");
+	var i: usize = 0;
+	inline for (info2.field_values) |val| {
+		if (e == @as(T, @fromBackingInt(val))) break;
+		i += 1;
+	}
+	return i;
+}
+
 pub fn readStreamingAll(file: Io.File, io: Io, buffer: []u8) Io.File.ReadStreamingError!void {
 	var index: usize = 0;
 	while (index < buffer.len) {
