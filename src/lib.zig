@@ -1,15 +1,15 @@
 //! Type for comparing files with each other to determine equality.
 const std = @import("std");
-const utils = @import("utils.zig");
+const utils = @import("utils");
 const Io = std.Io;
 const linux = std.os.linux;
-const print = std.debug.print;
 
 const Kind = Io.File.Kind;
 const statxKind = Io.Threaded.statxKind;
 const Allocator = std.mem.Allocator;
 
-pub const FileError = Io.Dir.StatFileError || Io.Dir.AccessError || Io.File.ReadStreamingError;
+pub const FileError = Io.Dir.StatFileError       || Io.Dir.AccessError ||
+                      Io.File.ReadStreamingError || Io.Dir.ReadLinkError;
 
 // todo:
 // optimize allocators for compare() and friends
@@ -45,12 +45,27 @@ pub const ResultTag = enum {
 	err,
 };
 
-/// Creates generic type required for compare functions
+/// Shorthand for creating an `InputType` instance.
 fn Input(input: anytype) InputType(@TypeOf(input)) {
 	const T = InputType(@TypeOf(input));
 	return T { .input = T.makeSubType(input) };
 }
 
+/// Generic type used for compare functions. Can take one of the following forms:
+/// - struct {
+///     name: []const u8,
+///     dirs: []Io.Dir or [?]Io.Dir
+/// },
+/// - struct {
+///     dir: Io.Dir,
+///     names: [][]const u8 or [?][]const u8
+/// },
+/// or
+/// - []struct or [?]struct {
+///     name: []const u8,
+///     dir: Io.Dir
+/// }.
+/// Using arrays instead of slices will allow for some optimization.
 fn InputType(input_type: type) type {
 	const Simple = enum { full, name, dir };
 	comptime var array_len: comptime_int = undefined;
@@ -151,21 +166,9 @@ fn InputType(input_type: type) type {
 }
 
 /// Compare number of files given slice of parent directories and slice of filenames.
-/// Asserts that input.len >= 2.
-/// `input` takes the following forms:
-/// - [] struct or [_] struct {
-///     name: []const u8,
-///     dir: Io.Dir
-/// },
-/// - struct {
-///     name: []const u8,
-///     dirs: []Io.Dir or [_]Io.Dir
-/// },
-/// - struct {
-///     dir: Io.Dir,
-///     names: [][]const u8 or [_][]const u8
-/// }.
-pub fn compare(alloc: Allocator, io: Io, input: anytype) !Result {
+/// Asserts that input length is >= 2.
+/// `input` is of type `InputType`.
+pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result {
 	// const typer = InputType(@TypeOf(input1));
 	const in = Input(input);
 	const In = @TypeOf(in);
@@ -270,9 +273,9 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) !Result {
 			defer alloc.free(buf);
 
 			i = 1;
-			_ = try in.getDir(0).readLink(io, in.getName(0), buf0);
+			_ = in.getDir(0).readLink(io, in.getName(0), buf0) catch |err| return .{ .err = .{ err, 0 } };
 			while (i < len) : (i += 1) {
-				_ = try in.getDir(i).readLink(io, in.getName(i), buf);
+				_ = in.getDir(i).readLink(io, in.getName(i), buf) catch |err| return .{ .err = .{ err, i } };
 				if (!std.mem.eql(u8, buf0, buf)) return .{ .different = kind };
 			}
 			return .{ .same = kind };
@@ -297,23 +300,49 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) !Result {
 	}
 }
 
-// Also run `.deinit()`.
+/// Recommended shorthand for creating an `Iterator` instance.
+/// `input` is of type `InputType`.
 pub fn iteratorInit(comptime Opts: IteratorOpts, alloc: Allocator, io: Io, input: anytype) !Iterator(@TypeOf(input), Opts) {
 	const T = Iterator(@TypeOf(input), Opts);
 	return T.init(alloc, io, input);
 }
 
+/// Confirguration for building `Iterator`.
 pub const IteratorOpts = struct {
-	/// store names for each directory in iterator.
+	/// Store names for each directory.
 	store_names: bool = false,
-	/// directory results will be deferred until they end, implies use_names.
+	/// Directory results will be deferred until they end, Kind of like lazy depth-first-search.
+	/// Useful for `rmdir`. Implies store_names.
 	dirs_emit_on_exit: bool = false,
 };
 
-pub fn Iterator(T: type, comptime Opts: IteratorOpts) type {
+/// Run `compare()` on `input`, and if result == .directory, create an `Iterator`.
+/// `input` is of type `InputType`.
+pub fn compareOrIterate(comptime Opts: IteratorOpts, alloc: Allocator, io: Io, input: anytype) !union(enum) {
+	result: Result,
+	iter: Iterator(@TypeOf(input), Opts)
+} {
+	const result = try compare(alloc, io, input);
+	if (result == .directory) return .{ .iter = try iteratorInit(Opts, alloc, io, input) };
+	return .{ .result = result };
+}
+
+/// Takes directories described by input and traverses down them using the first directory as the
+/// baseline. Meaning if there are 2 directories, a and b:
+/// a
+/// ├── file1
+/// └── file2
+/// b
+/// ├── file1
+/// ├── file2
+/// └── file3
+/// and if `a` was first, `Iterator` would first compare `a/file1` and `b/file1`,
+/// then `a/file2` and `b/file2`, and then end. If `b` was first, `a/file3` and `b/file3` would also
+/// be compared (resulting in a FileError).
+pub fn Iterator(InputT: type, comptime Opts: IteratorOpts) type {
 	const using_names = if (Opts.dirs_emit_on_exit or Opts.store_names) true else false;
 
-	const In = comptime InputType(T);
+	const In = comptime InputType(InputT);
 
 	return struct {
 		alloc: Allocator,
@@ -333,6 +362,7 @@ pub fn Iterator(T: type, comptime Opts: IteratorOpts) type {
 		pub const Branches = if (In.array) [In.len]Io.Dir else []Io.Dir;
 
 		/// Run deinit() when done.
+		/// `input` is of type `InputType`.
 		pub fn init(alloc: Allocator, io: Io, input: anytype) !Self {
 			// todo: option to make trunk the dir with smallest st_size.
 			const in = Input(input);

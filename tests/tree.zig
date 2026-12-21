@@ -19,7 +19,7 @@ var Work: Io.Dir = undefined;
 const default_opts = Cmp.IteratorOpts {
 	.store_names = true
 };
-/// Create TrunkIterator and iterate through it with `func` and `data` all at once.
+/// Create Iterator and iterate through it with `func` and `data` all at once.
 pub fn iterateAll (names: anytype, comptime opts: Cmp.IteratorOpts, comptime func: anytype, data: anytype) anyerror!void {
 	const funcType = @TypeOf(func);
 	if (@typeInfo(funcType) != .@"fn") @compileError("func should be a function.");
