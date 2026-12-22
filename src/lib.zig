@@ -176,22 +176,21 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 	std.debug.assert(len >= 2);
 
 	// note: benchmark this for allocation with arrays.
-	const stats = try alloc.alloc(utils.StatBufType, len);
-	defer alloc.free(stats);
+	var stats = if (In.array) @as([len]utils.StatBufType, undefined) else try alloc.alloc(utils.StatBufType, len);
+	defer if (!In.array) alloc.free(stats);
 	for (0..len) |i| {
 		stats[i] = utils.stat(in.getDir(i), in.getName(i)) catch |err| {
 			return .{ .err = .{ err, i } };
 		};
 	}
-	const kinds = try alloc.alloc(Kind, len);
-	defer alloc.free(kinds);
+	var kinds = if (In.array) @as([len]Kind, undefined) else try alloc.alloc(Kind, len);
+	defer if (!In.array) alloc.free(kinds);
 	for (stats, 0..) |stat, i| {
 		kinds[i] = statxKind(@intCast(stat.mode));
 	}
-	var i: usize = 1;
 	var link = true;
 	const kind = kinds[0];
-	while (i < len) : (i += 1) {
+	for (1..len) |i| {
 			if (kind != kinds[i]) return .diffkind;
 			if (link) {
 				if (utils.StatBufType == std.c.Stat) {
@@ -212,22 +211,18 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 	switch (kind) {
 
 		.file => {
-			i = 1;
-			while (i < len) : (i += 1) {
+			for (1..len) |i| {
 				if (stats[0].size != stats[i].size) return .{ .different = kind };
 			}
 			const size: usize = @intCast(stats[0].size);
 			if (size == 0) return .{ .same = kind };
-			const default_bufsiz = 128 * 1024;
-			const bufsiz: usize = if (size > default_bufsiz) blk: {
-				var b: usize = @intCast(stats[0].blksize);
-				while (i < len) : (i += 1) {
-					if (stats[i].blksize > b) b = @intCast(stats[i].blksize);
-				}
-				break :blk if (b > default_bufsiz) b else default_bufsiz;
-			} else size;
+			// default block size as reported by stat on my beloved linux system is 4046.
+			// it's not the slowest thing in the world but it is ~28% slower than 32KiB on my machine.
+			// for some middle ground i just multiply the trunk's file's blksize by 4 (probably makes 16KiB).
+			const default_bufsiz = 1024 * 32;
+			const blksiz = if (stats[0].blksize == 0) default_bufsiz else stats[0].blksize * 4;
+			const bufsiz: usize = if (size > blksiz) blksiz else size;
 
-			// note: try using 1 allocation and 2 slices
 			const buf0: []u8 = try alloc.alloc(u8, bufsiz);
 			defer alloc.free(buf0);
 			const buf: []u8 = try alloc.alloc(u8, bufsiz);
@@ -235,10 +230,9 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 
 			const file0 = in.getDir(0).openFile(io, in.getName(0), .{}) catch |err| return .{ .err = .{ err, 0 } };
 			defer file0.close(io);
-			i = 1;
 			var file: Io.File = undefined;
 			var eos = false;
-			while (i < len) : (i += 1) {
+			for (1..len) |i| {
 				const dir = in.getDir(i);
 				const name = in.getName(i);
 				file = dir.openFile(io, name, .{}) catch |err| return .{ .err = .{ err, i } };
@@ -261,9 +255,8 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 		},
 
 		.sym_link => {
-			i = 1;
 			const size: usize = @intCast(stats[0].size);
-			while (i < len) : (i += 1) {
+			for (1..len) |i| {
 				if (size != stats[i].size) return .{ .different = kind };
 			}
 			if (size == 0) return .{ .incomparable = .unknown }; // linux "magic" symlink
@@ -272,9 +265,8 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 			const buf = try alloc.alloc(u8, size);
 			defer alloc.free(buf);
 
-			i = 1;
 			_ = in.getDir(0).readLink(io, in.getName(0), buf0) catch |err| return .{ .err = .{ err, 0 } };
-			while (i < len) : (i += 1) {
+			for (1..len) |i| {
 				_ = in.getDir(i).readLink(io, in.getName(i), buf) catch |err| return .{ .err = .{ err, i } };
 				if (!std.mem.eql(u8, buf0, buf)) return .{ .different = kind };
 			}
@@ -283,8 +275,7 @@ pub fn compare(alloc: Allocator, io: Io, input: anytype) Allocator.Error!Result 
 		},
 		.block_device,
 		.character_device => {
-			i = 1;
-			while (i < len) : (i += 1) {
+			for (1..len) |i| {
 				if (utils.StatBufType == std.c.Stat) {
 					if (stats[0].rdev != stats[i].rdev)
 						return .{ .different = kind };
