@@ -7,7 +7,6 @@ const Cmp = @import("cmp");
 const utils = @import("utils");
 
 // TODO:
-// error messages
 // filter args with commas
 // deleting and/or execing
 
@@ -49,9 +48,11 @@ const file_kind_mapping = blk: {
 
 const ProgramError = error {
 	NotEnoughArgs,
+	NotEnoughFiles,
 	UnrecognizedOption,
 	UnrecognizedFilter,
 	BadArgs,
+	BadNumber,
 };
 
 const Arg = struct {
@@ -69,6 +70,8 @@ const Arg = struct {
 		omit_result,
 		filter,
 		filter_kind,
+		quiet,
+		more_quiet,
 	},
 
 	fn len(self: @This()) usize {
@@ -94,21 +97,26 @@ const arguments = [_]Arg {
 		.desc = "Do not show filetype after each comparison result.",
 	},
 	Arg{ .tag = .omit_result, .short = 'R', .long = "omit-result",
-		.desc = "Do not print results, only files."
+		.desc = "Do not print results, only files. Useful when combined with filters.",
 	},
 	Arg{ .tag = .filter, .short = 'f', .long = "filter",
 		.args = &.{"RESULT"},
-		.desc = "Filter output by `RESULT` type. Can be repeated to add more filters."
+		.desc = "Filter output by `RESULT` type. Can be repeated to add more filters.",
 	},
 	Arg{ .tag = .filter_kind, .short = 't', .long = "filter-filetype",
 		.args = &.{"TYPE"},
-		.desc = "Filter output by `TYPE` filetype. Can be repeated to add more filters."
+		.desc = "Filter output by `TYPE` filetype. Can be repeated to add more filters.",
+	},
+	Arg{ .tag = .quiet, .short = 'q', .long = "quiet",
+		.desc = "Silence input file headers.",
+	},
+	Arg{ .tag = .more_quiet, .short = 'Q',
+		.desc = "Equivalent to `-q` and `-R`.",
 	},
 	Arg{ .tag = .print_help, .short = 'h', .long = "help",
-		.desc = "Print this help message."
+		.desc = "Print this help message.",
 	},
 };
-
 
 const Options = struct {
 	arena: std.mem.Allocator,
@@ -121,6 +129,7 @@ const Options = struct {
 	omit_result: bool = false,
 	filterResults: ?std.AutoHashMap(Cmp.ResultTag, void) = null,
 	filterKinds: ?std.AutoHashMap(Io.File.Kind, void) = null,
+	quiet: bool = false,
 
 	const Self = @This();
 
@@ -129,7 +138,7 @@ const Options = struct {
 		const len = arg.len();
 		if (len > params.len - 1) return ProgramError.NotEnoughArgs;
 		sw: switch (arg.tag) {
-			.set_count => self.set_count = try std.fmt.parseUnsigned(u16, params[1], 10),
+			.set_count => self.set_count = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 			.zero => self.delimiter = 0,
 			.recurse => self.recurse = true,
 			.dfs => self.dfs = true,
@@ -162,11 +171,16 @@ const Options = struct {
 					continue :sw .filter_kind;
 				}
 			},
+			.quiet => self.quiet = true,
+			.more_quiet => {
+				self.quiet = true;
+				self.omit_result = true;
+			},
 		}
 	}
 };
 
-fn printHelp(programName: []const u8) void {
+fn printHelp() void {
 	std.debug.print("Usage: \n{s} [OPTION]... FILE1 FILE2 [FILE]...\n\nOptions:\n", .{programName});
 	for (arguments) |arg| {
 		if (arg.short != 0) std.debug.print("-{c}", .{arg.short});
@@ -238,9 +252,9 @@ fn getopts(strings: []const [:0]const u8, opts: *Options) !usize {
 }
 
 var options: Options = undefined;
-pub fn main(init: std.process.Init) !void {
+var programName: []const u8 = undefined;
+fn mainWrapper(init: std.process.Init) !void {
 	const arena = init.arena.allocator();
-	options = Options{.arena = arena};
 	// var safer = std.heap.SafeAllocator.init(arena, .{});
 	// defer _ = safer.deinit();
 	// var fbaBuf: [1024*128]u8 = undefined;
@@ -253,17 +267,20 @@ pub fn main(init: std.process.Init) !void {
 	const io = init.io;
 	const strings = try init.minimal.args.toSlice(arena);
 
+	programName = strings[0];
+	options = Options{.arena = arena};
+
 	var i = try getopts(strings[1..], &options) + 1;
 
 	if (options.helping_out) {
-		printHelp(strings[0]);
+		printHelp();
 		return;
 	}
 
 	std.debug.assert(strings[i..].len >= 0);
-	if (strings[i..].len < 2) return ProgramError.BadArgs;
 	if (options.set_count == 0) options.set_count = strings[i..].len
-	else if (strings[i..].len % options.set_count != 0) return ProgramError.BadArgs;
+	else if (strings[i..].len % options.set_count != 0) return ProgramError.NotEnoughFiles;
+	if (options.set_count < 2) return ProgramError.NotEnoughFiles;
 
 	var stdoutbuf: [8192]u8 = undefined;
 	var file_writer = Io.File.stdout().writerStreaming(io, &stdoutbuf);
@@ -273,22 +290,75 @@ pub fn main(init: std.process.Init) !void {
 	var out: Cmp.Result = undefined;
 	while (i < strings.len) : (i += options.set_count) {
 		const input = .{.dir = cwd, .names = strings[i..][0..options.set_count]};
+		out = try Cmp.compare(arena, io, input);
+
+		if (!options.quiet) for (strings[i..][0..options.set_count], 1..1+options.set_count) |str, n|
+			try writer.print("{d}: {s}{c}", .{n, str, options.delimiter});
+
 		if (options.recurse) {
-			try if (options.dfs)
-				iteratifier(try Cmp.iteratorInit(.{ .dirs_emit_on_exit = true }, gpa, io, input),
-				writer, strings[i..])
-			else
-				iteratifier(try Cmp.iteratorInit(.{ .store_names = true }, gpa, io, input),
-				writer, strings[i..]);
-		} else {
-			out = try Cmp.compare(arena, io, input);
-			if (filterer(out)) {
+			if (!options.quiet) {
 				try printResult(writer, out, strings[i..]);
 				try writer.print("{c}", .{options.delimiter});
-				try writer.flush();
+			}
+
+			if (out == .directory) {
+				const dfs = Cmp.IteratorOpts{.dirs_emit_on_exit = true};
+				const notdfs = Cmp.IteratorOpts{.store_names = true};
+				try if (options.dfs)
+					iteratifier(try Cmp.iteratorInit(dfs, gpa, io, input),
+					writer, strings[i..])
+					else
+					iteratifier(try Cmp.iteratorInit(notdfs, gpa, io, input),
+					writer, strings[i..]);
+			}
+			if (i + options.set_count < strings.len) try writer.print("{c}", .{options.delimiter});
+		} else {
+			try printResult(writer, out, strings[i..]);
+			try writer.print("{c}", .{options.delimiter});
+		}
+		try writer.flush();
+	}
+}
+
+pub fn main(init: std.process.Init) !void {
+	// handle program errors
+	mainWrapper(init) catch |e| {
+		std.debug.print("ERROR: ", .{});
+		switch (e) {
+			ProgramError.BadArgs => {
+				std.debug.print("Bad arguments.\n", .{});
+				printHelp();
+			},
+			ProgramError.BadNumber => {
+				std.debug.print("Integer couldn't be parsed.\n", .{});
+				printHelp();
+			},
+			ProgramError.NotEnoughArgs => {
+				std.debug.print("Flag did not recieve enough arguments.\n", .{});
+				printHelp();
+			},
+			ProgramError.NotEnoughFiles => {
+				std.debug.print("Not enough files specified for comparison.\n", .{});
+				printHelp();
+			},
+			ProgramError.UnrecognizedOption => {
+				std.debug.print("Flag not recognized.\n", .{});
+				printHelp();
+			},
+			ProgramError.UnrecognizedFilter => {
+				std.debug.print("Filter not recognized.\n", .{});
+				printHelp();
+			},
+			error.OutOfMemory => {
+				std.debug.print("Out of memory.\n", .{});
+			},
+			else => {
+				std.debug.print("Unexpected.\n", .{});
+				return e;
 			}
 		}
-	}
+		std.process.exit(1);
+	};
 }
 
 fn iteratifier(iter: anytype, writer: *Io.Writer, strings: []const []const u8) !void {
