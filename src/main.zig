@@ -47,7 +47,7 @@ const file_kind_mapping = blk: {
 };
 
 const ProgramError = error {
-	NotEnoughArgs,
+	BadArgCount,
 	NotEnoughFiles,
 	UnrecognizedOption,
 	UnrecognizedFilter,
@@ -136,7 +136,7 @@ const Options = struct {
 	fn configure(self: *@This(), arg: Arg, params: []const []const u8) !void {
 		std.debug.assert(params.len > 0);
 		const len = arg.len();
-		if (len > params.len - 1) return ProgramError.NotEnoughArgs;
+		if (len > params.len - 1) return ProgramError.BadArgCount;
 		sw: switch (arg.tag) {
 			.set_count => self.set_count = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 			.zero => self.delimiter = 0,
@@ -201,7 +201,6 @@ fn printHelp() void {
 }
 
 // getopts style parsing. any potential further options are ignored after seeing any non-option arguments.
-// todo: --long-option=equals
 fn getopts(strings: []const [:0]const u8, opts: *Options) !usize {
 	var i: usize = 0;
 	outer: while (i < strings.len) : (i += 1) {
@@ -212,11 +211,21 @@ fn getopts(strings: []const [:0]const u8, opts: *Options) !usize {
 					i += 1;
 					break :outer;
 				}
-				for (arguments) |arg| if (std.mem.eql(u8, strings[i][2..], arg.long)) {
-					// print("{s}\n", .{strings[i][2..]});
-					const strs: []const []const u8 = strings[i..];
+				// search for `=`
+				const equals = std.mem.find(u8, strings[i][2..], "=");
+				const str = if (equals) |j| strings[i][2..][0..j]
+					else strings[i][2..];
+				for (arguments) |arg| if (std.mem.eql(u8, str, arg.long)) {
+					// print("{s}\n", .{str});
+					const strs: []const []const u8 = blk: {
+						if (equals) |j| {
+							if (arg.len() != 1) return ProgramError.BadArgCount;
+							break: blk &.{str, strings[i][2..][j+1..]};
+						}
+						else i += arg.len();
+						break :blk strings[i..];
+					};
 					try opts.configure(arg, strs);
-					i += arg.len();
 					continue :outer;
 				};
 				return ProgramError.UnrecognizedOption;
@@ -280,6 +289,10 @@ fn mainWrapper(init: std.process.Init) !void {
 	std.debug.assert(strings[i..].len >= 0);
 	if (options.set_count == 0) options.set_count = strings[i..].len
 	else if (strings[i..].len % options.set_count != 0) return ProgramError.NotEnoughFiles;
+	if (strings[i..].len == 0) {
+		printHelp();
+		return;
+	}
 	if (options.set_count < 2) return ProgramError.NotEnoughFiles;
 
 	var stdoutbuf: [8192]u8 = undefined;
@@ -327,19 +340,16 @@ pub fn main(init: std.process.Init) !void {
 		switch (e) {
 			ProgramError.BadArgs => {
 				std.debug.print("Bad arguments.\n", .{});
-				printHelp();
 			},
 			ProgramError.BadNumber => {
 				std.debug.print("Integer couldn't be parsed.\n", .{});
-				printHelp();
 			},
-			ProgramError.NotEnoughArgs => {
-				std.debug.print("Flag did not recieve enough arguments.\n", .{});
+			ProgramError.BadArgCount => {
+				std.debug.print("Flag did not recieve correct number of arguments.\n", .{});
 				printHelp();
 			},
 			ProgramError.NotEnoughFiles => {
 				std.debug.print("Not enough files specified for comparison.\n", .{});
-				printHelp();
 			},
 			ProgramError.UnrecognizedOption => {
 				std.debug.print("Flag not recognized.\n", .{});
