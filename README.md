@@ -51,16 +51,16 @@ b
 ```
 And if `a` was the first argument, it would compare the following files:
 ```
-`a/file1` == `b/file1`,
-`a/file2` == `b/file2`
+a/file1 == b/file1
+a/file2 == b/file2
 ```
 and end.
 
 If `b` was first, `a/file3` and `b/file3` would also be compared:
 ```
-`b/file1` == `a/file1`,
-`b/file2` == `a/file2`
-`b/file3` == `a/file3`
+b/file1 == a/file1
+b/file2 == a/file2
+b/file3 == a/file3
 ```
 `a/file3` does not exist, so that result would be a file error.
 
@@ -75,28 +75,32 @@ Usage:
 ./zig-out/bin/comparer [OPTION]... FILE1 FILE2 [FILE]...
 
 Options:
--s, --set-count N
-    How many files to compare at once. `N` must be 0 or >= 2.
--0
-    Sets output delimiter to `\0`.
+-s, --set-count NUM
+    How many files to compare at once. NUM must be 0 or >= 2.
 -r, --recursive
-    Recursively compare files down sets of directories.
+    Recursively compare files down sets of directories, using the first dir as a baseline.
 -d, --emit-dirs-on-exit
-    Similar to depth-first-search, emit directory results only when exiting them. Needs `-r`.
--T, --print-types
-    Do not show filetype after each comparison result.
--R, --omit-result
-    Do not print results, only files. Useful when combined with filters.
--f, --filter RESULT
-    Filter output by `RESULT` type. Can be repeated to add more filters.
--t, --filter-filetype TYPE
-    Filter output by `TYPE` filetype. Can be repeated to add more filters.
+    Emit directory results only when exiting them in recursive mode, like DFS.
+-0
+    Sets output delimiter to `\0` instead of newline.
+-f, --filter RESULT[{,RESULT}...]
+    Filter output by RESULT type.
+-t, --filter-type TYPE[{,TYPE}...]
+    Filter output by TYPE filetype.
+-o, --omit-types
+    Do not print filetype.
+-O, --omit-result
+    Do not print comparison results at all in recursive mode.
 -q, --quiet
-    Silence input file headers.
+    Do not print input file headers.
 -Q
-    Equivalent to `-q` and `-R`.
+    Equivalent to `-q` and `-O`.
+-p, --prefix NUM
+    Prepend the file argument as indexed by NUM to file paths emitted by recursive mode.
 -h, --help
     Print this help message.
+
+Filter information:
 
 Possible RESULT names:
     same
@@ -120,6 +124,8 @@ Possible TYPE names:
     event_port
     unknown
 TYPE can also be matched by only using the first character.
+
+Filter names can be delimited with the following characters: ",:| "
 ```
 
 ## todo:

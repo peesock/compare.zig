@@ -86,41 +86,41 @@ const delimiters = ",:| ";
 
 const arguments = [_]Arg {
 	Arg{ .tag = .set_count, .short = 's', .long = "set-count",
-		.args = &.{"N"},
-		.desc = "How many files to compare at once. `N` must be 0 or >= 2.",
+		.args = &.{"NUM"},
+		.desc = "How many files to compare at once. NUM must be 0 or >= 2.",
 	},
 	Arg{ .tag = .recurse, .short = 'r', .long = "recursive",
 		.desc = "Recursively compare files down sets of directories, using the first dir as a baseline.",
 	},
 	Arg{ .tag = .dfs, .short = 'd', .long = "emit-dirs-on-exit",
-		.desc = "Similar to depth-first-search, emit directory results only when exiting them. Needs `-r`.",
+		.desc = "Emit directory results only when exiting them in recursive mode, like DFS.",
 	},
 	Arg{ .tag = .zero, .short = '0',
 		.desc = "Sets output delimiter to `\\0` instead of newline.",
 	},
 	Arg{ .tag = .filter, .short = 'f', .long = "filter",
 		.args = &.{"RESULT[{,RESULT}...]"},
-		.desc = "Filter output by `RESULT` type.",
+		.desc = "Filter output by RESULT type.",
 	},
-	Arg{ .tag = .filter_type, .short = 't', .long = "filter-filetype",
+	Arg{ .tag = .filter_type, .short = 't', .long = "filter-type",
 		.args = &.{"TYPE[{,TYPE}...]"},
-		.desc = "Filter output by `TYPE` filetype.",
+		.desc = "Filter output by TYPE filetype.",
 	},
-	Arg{ .tag = .omit_types, .short = 'T', .long = "print-types",
-		.desc = "Do not show filetype after each comparison result.",
+	Arg{ .tag = .omit_types, .short = 'o', .long = "omit-types",
+		.desc = "Do not print filetype.",
 	},
-	Arg{ .tag = .omit_result, .short = 'R', .long = "omit-result",
-		.desc = "Do not print results in recursive mode, only files. Implies `-T`.",
+	Arg{ .tag = .omit_result, .short = 'O', .long = "omit-result",
+		.desc = "Do not print comparison results at all in recursive mode.",
 	},
 	Arg{ .tag = .quiet, .short = 'q', .long = "quiet",
 		.desc = "Do not print input file headers.",
 	},
 	Arg{ .tag = .more_quiet, .short = 'Q',
-		.desc = "Equivalent to `-q` and `-R`.",
+		.desc = "Equivalent to `-q` and `-O`.",
 	},
 	Arg{ .tag = .prefix, .short = 'p', .long = "prefix",
-		.args = &.{"INTEGER"},
-		.desc = "Prepend the file argument as indexed by INTEGER to file paths emitted by recursive mode.",
+		.args = &.{"NUM"},
+		.desc = "Prepend the file argument as indexed by NUM to file paths emitted by recursive mode.",
 	},
 	Arg{ .tag = .print_help, .short = 'h', .long = "help",
 		.desc = "Print this help message.",
@@ -204,10 +204,10 @@ fn printHelp() void {
 	std.debug.print("\nFilter information:\n\n", .{});
 	std.debug.print("Possible RESULT names:\n", .{});
 	for (result_mapping) |str| std.debug.print("    {s}\n", .{str});
-	std.debug.print("Possible TYPE names:\n", .{});
+	std.debug.print("\nPossible TYPE names:\n", .{});
 	for (file_kind_mapping) |str| std.debug.print("    {s}\n", .{str});
 	std.debug.print("TYPE can also be matched by only using the first character.\n", .{});
-	std.debug.print("\nFilter names can be delimited with the following characters: `" ++ delimiters ++ "`\n", .{});
+	std.debug.print("\nFilter names can be delimited with the following characters: \"" ++ delimiters ++ "\"\n", .{});
 }
 
 // getopts style parsing. any potential further options are ignored after seeing any non-option arguments.
