@@ -1,13 +1,126 @@
-# compare
+# compare.zig
 
-A small CLI program and library for comparing lists of files or directories against each other for
-unix-like OSes.
+A small zig library and program for comparing 2 or more files or directories of any type on
+unix-like operating systems.
 
-Reports whether all files are the same, different, different filetype, hardlinks, or incomparable.
+## Function
+Ignoring typical file metadata like timestamps, this utility reports whether files are all equal to
+each other or not based on file content or function.
 
-Directories are traversed assuming that their structure mirrors each other, reporting results for
+For regular files, this means reading file content and comparing 2 buffers byte-by-byte.
+
+For symlinks, their target path is read and compared.
+
+For block and character devices, their special device numbers are read and compared.
+
+All other file types, like sockets, fifos, and directories, cannot be easily or directly compared,
+especially without other side effects.
+
+However, directories are common enough that they have a dedicated iterator.
+
+### Results
+Currently the API exposes the following results:
+- same: file content or function is the same
+- different: content or function is different
+- diffkind: file types are different
+- link: files are hardlinks (or they are the same file)
+- incomparable: files cannot be compared
+- directory: files are directories
+- err: accessing, statting, or reading a file resulted in an error
+
+`directory` would normally fall under `incomparable`, but it's common enough to get its own item.
+
+File types are also returned wherever they make sense to do so.
+
+### Directory Comparison
+This utility provides an iterator for directories with the same semantics as the normal compare
+function.
+
+The iterator traverses directories assuming that their structure mirrors each other, reporting results for
 each file within them using the first directory as the iterating base.
 
+Meaning, if there are 2 directories, a and b:
+```
+a
+├── file1
+└── file2
+b
+├── file1
+├── file2
+└── file3
+```
+And if `a` was the first argument, it would compare the following files:
+```
+`a/file1` == `b/file1`,
+`a/file2` == `b/file2`
+```
+and end.
+
+If `b` was first, `a/file3` and `b/file3` would also be compared:
+```
+`b/file1` == `a/file1`,
+`b/file2` == `a/file2`
+`b/file3` == `a/file3`
+```
+`a/file3` does not exist, so that result would be a file error.
+
+It is recursive and supports a cheap DFS (depth-first-search) mode as well.
+
+## Program
+Running `zig build --release=fast` provides a handy CLI wrapper around the library with
+various options, including filters, and a getopts-style interface.
+
+```
+Usage:
+./zig-out/bin/comparer [OPTION]... FILE1 FILE2 [FILE]...
+
+Options:
+-s, --set-count N
+    How many files to compare at once. `N` must be 0 or >= 2.
+-0
+    Sets output delimiter to `\0`.
+-r, --recursive
+    Recursively compare files down sets of directories.
+-d, --emit-dirs-on-exit
+    Similar to depth-first-search, emit directory results only when exiting them. Needs `-r`.
+-T, --print-types
+    Do not show filetype after each comparison result.
+-R, --omit-result
+    Do not print results, only files. Useful when combined with filters.
+-f, --filter RESULT
+    Filter output by `RESULT` type. Can be repeated to add more filters.
+-t, --filter-filetype TYPE
+    Filter output by `TYPE` filetype. Can be repeated to add more filters.
+-q, --quiet
+    Silence input file headers.
+-Q
+    Equivalent to `-q` and `-R`.
+-h, --help
+    Print this help message.
+
+Possible RESULT names:
+    same
+    different
+    difftype
+    hardlink
+    incomparable
+    directory
+    error
+
+Possible TYPE names:
+    block
+    character
+    directory
+    fifo
+    link
+    normal
+    socket
+    whiteout
+    door
+    event_port
+    unknown
+TYPE can also be matched by only using the first character.
+```
+
 ## todo:
-- CLI program
-- Stuff
+- Multithreaded regular file reading for large files
