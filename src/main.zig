@@ -53,6 +53,7 @@ const ProgramError = error {
 	UnrecognizedFilter,
 	BadArgs,
 	BadNumber,
+	BadPrefix,
 };
 
 const Arg = struct {
@@ -69,9 +70,10 @@ const Arg = struct {
 		print_help,
 		omit_result,
 		filter,
-		filter_kind,
+		filter_type,
 		quiet,
 		more_quiet,
+		prefix,
 	},
 
 	fn len(self: @This()) usize {
@@ -84,34 +86,38 @@ const arguments = [_]Arg {
 		.args = &.{"N"},
 		.desc = "How many files to compare at once. `N` must be 0 or >= 2.",
 	},
-	Arg{ .tag = .zero, .short = '0',
-		.desc = "Sets output delimiter to `\\0`.",
-	},
 	Arg{ .tag = .recurse, .short = 'r', .long = "recursive",
-		.desc = "Recursively compare files down sets of directories.",
+		.desc = "Recursively compare files down sets of directories, using the first dir as a baseline.",
 	},
 	Arg{ .tag = .dfs, .short = 'd', .long = "emit-dirs-on-exit",
 		.desc = "Similar to depth-first-search, emit directory results only when exiting them. Needs `-r`.",
 	},
-	Arg{ .tag = .omit_types, .short = 'T', .long = "print-types",
-		.desc = "Do not show filetype after each comparison result.",
-	},
-	Arg{ .tag = .omit_result, .short = 'R', .long = "omit-result",
-		.desc = "Do not print results, only files. Useful when combined with filters.",
+	Arg{ .tag = .zero, .short = '0',
+		.desc = "Sets output delimiter to `\\0` instead of newline.",
 	},
 	Arg{ .tag = .filter, .short = 'f', .long = "filter",
 		.args = &.{"RESULT"},
 		.desc = "Filter output by `RESULT` type. Can be repeated to add more filters.",
 	},
-	Arg{ .tag = .filter_kind, .short = 't', .long = "filter-filetype",
+	Arg{ .tag = .filter_type, .short = 't', .long = "filter-filetype",
 		.args = &.{"TYPE"},
 		.desc = "Filter output by `TYPE` filetype. Can be repeated to add more filters.",
 	},
+	Arg{ .tag = .omit_types, .short = 'T', .long = "print-types",
+		.desc = "Do not show filetype after each comparison result.",
+	},
+	Arg{ .tag = .omit_result, .short = 'R', .long = "omit-result",
+		.desc = "Do not print results in recursive mode, only files. Implies `-T`.",
+	},
 	Arg{ .tag = .quiet, .short = 'q', .long = "quiet",
-		.desc = "Silence input file headers.",
+		.desc = "Do not print input file headers.",
 	},
 	Arg{ .tag = .more_quiet, .short = 'Q',
 		.desc = "Equivalent to `-q` and `-R`.",
+	},
+	Arg{ .tag = .prefix, .short = 'p', .long = "prefix",
+		.args = &.{"INTEGER"},
+		.desc = "Prepend the file argument as indexed by INTEGER to file paths emitted by recursive mode.",
 	},
 	Arg{ .tag = .print_help, .short = 'h', .long = "help",
 		.desc = "Print this help message.",
@@ -130,6 +136,7 @@ const Options = struct {
 	filterResults: ?std.AutoHashMap(Cmp.ResultTag, void) = null,
 	filterKinds: ?std.AutoHashMap(Io.File.Kind, void) = null,
 	quiet: bool = false,
+	prefix: ?usize = null,
 
 	const Self = @This();
 
@@ -158,7 +165,7 @@ const Options = struct {
 					continue :sw .filter;
 				}
 			},
-			.filter_kind => {
+			.filter_type => {
 				if (self.filterKinds) |*filterKinds| {
 					const fields = @typeInfo(Io.File.Kind).@"enum".field_values;
 					inline for (file_kind_mapping, 0..) |str, i| if (str[0] == params[1][0]) {
@@ -168,7 +175,7 @@ const Options = struct {
 					return ProgramError.UnrecognizedFilter;
 				} else {
 					self.filterKinds = .init(self.arena);
-					continue :sw .filter_kind;
+					continue :sw .filter_type;
 				}
 			},
 			.quiet => self.quiet = true,
@@ -176,6 +183,7 @@ const Options = struct {
 				self.quiet = true;
 				self.omit_result = true;
 			},
+			.prefix => self.prefix = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 		}
 	}
 };
@@ -294,6 +302,7 @@ fn mainWrapper(init: std.process.Init) !void {
 		return;
 	}
 	if (options.set_count < 2) return ProgramError.NotEnoughFiles;
+	if (options.prefix) |j| if (j >= options.set_count) return ProgramError.BadPrefix;
 
 	var stdoutbuf: [8192]u8 = undefined;
 	var file_writer = Io.File.stdout().writerStreaming(io, &stdoutbuf);
@@ -305,8 +314,8 @@ fn mainWrapper(init: std.process.Init) !void {
 		const input = .{.dir = cwd, .names = strings[i..][0..options.set_count]};
 		out = try Cmp.compare(arena, io, input);
 
-		if (!options.quiet) for (strings[i..][0..options.set_count], 1..1+options.set_count) |str, n|
-			try writer.print("{d}: {s}{c}", .{n, str, options.delimiter});
+		if (!options.quiet) for (strings[i..][0..options.set_count], 0..options.set_count) |str, n|
+			try writer.print("{d} {s}{c}", .{n, str, options.delimiter});
 
 		if (options.recurse) {
 			if (!options.quiet) {
@@ -320,7 +329,7 @@ fn mainWrapper(init: std.process.Init) !void {
 				try if (options.dfs)
 					iteratifier(try Cmp.iteratorInit(dfs, gpa, io, input),
 					writer, strings[i..])
-					else
+				else
 					iteratifier(try Cmp.iteratorInit(notdfs, gpa, io, input),
 					writer, strings[i..]);
 			}
@@ -338,19 +347,13 @@ pub fn main(init: std.process.Init) !void {
 	mainWrapper(init) catch |e| {
 		std.debug.print("ERROR: ", .{});
 		switch (e) {
-			ProgramError.BadArgs => {
-				std.debug.print("Bad arguments.\n", .{});
-			},
-			ProgramError.BadNumber => {
-				std.debug.print("Integer couldn't be parsed.\n", .{});
-			},
+			ProgramError.BadArgs => std.debug.print("Bad arguments.\n", .{}),
+			ProgramError.BadNumber => std.debug.print("Integer couldn't be parsed.\n", .{}),
 			ProgramError.BadArgCount => {
 				std.debug.print("Flag did not recieve correct number of arguments.\n", .{});
 				printHelp();
 			},
-			ProgramError.NotEnoughFiles => {
-				std.debug.print("Not enough files specified for comparison.\n", .{});
-			},
+			ProgramError.NotEnoughFiles => std.debug.print("Not enough files specified for comparison.\n", .{}),
 			ProgramError.UnrecognizedOption => {
 				std.debug.print("Flag not recognized.\n", .{});
 				printHelp();
@@ -359,9 +362,8 @@ pub fn main(init: std.process.Init) !void {
 				std.debug.print("Filter not recognized.\n", .{});
 				printHelp();
 			},
-			error.OutOfMemory => {
-				std.debug.print("Out of memory.\n", .{});
-			},
+			ProgramError.BadPrefix => std.debug.print("Prefix is out of bounds.\n", .{}),
+			error.OutOfMemory => std.debug.print("Out of memory.\n", .{}),
 			else => {
 				std.debug.print("Unexpected.\n", .{});
 				return e;
@@ -376,6 +378,7 @@ fn iteratifier(iter: anytype, writer: *Io.Writer, strings: []const []const u8) !
 	defer iterV.deinit();
 	while (try iterV.next()) |res| {
 		if (filterer(res)) {
+			if (options.prefix) |j| try writer.print("{s}/", .{strings[j]});
 			if (!options.omit_result) {
 				try printResult(writer, res, strings);
 				try writer.print(": {s}{c}", .{try iterV.nameFull(), options.delimiter});
