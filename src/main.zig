@@ -7,7 +7,6 @@ const Cmp = @import("cmp");
 const utils = @import("utils");
 
 // TODO:
-// filter args with commas
 // deleting and/or execing
 
 const result_mapping = blk: {
@@ -56,30 +55,34 @@ const ProgramError = error {
 	BadPrefix,
 };
 
+const ArgTag = enum {
+	set_count,
+	zero,
+	recurse,
+	dfs,
+	omit_types,
+	print_help,
+	omit_result,
+	filter,
+	filter_type,
+	quiet,
+	more_quiet,
+	prefix,
+};
+
 const Arg = struct {
 	short: u8 = 0,
 	long: []const u8 = "",
 	desc: []const u8 = "description",
 	args: []const []const u8 = &.{},
-	tag: enum {
-		set_count,
-		zero,
-		recurse,
-		dfs,
-		omit_types,
-		print_help,
-		omit_result,
-		filter,
-		filter_type,
-		quiet,
-		more_quiet,
-		prefix,
-	},
+	tag: ArgTag,
 
 	fn len(self: @This()) usize {
 		return self.args.len;
 	}
 };
+
+const delimiters = ",:| ";
 
 const arguments = [_]Arg {
 	Arg{ .tag = .set_count, .short = 's', .long = "set-count",
@@ -96,12 +99,12 @@ const arguments = [_]Arg {
 		.desc = "Sets output delimiter to `\\0` instead of newline.",
 	},
 	Arg{ .tag = .filter, .short = 'f', .long = "filter",
-		.args = &.{"RESULT"},
-		.desc = "Filter output by `RESULT` type. Can be repeated to add more filters.",
+		.args = &.{"RESULT[{,RESULT}...]"},
+		.desc = "Filter output by `RESULT` type.",
 	},
 	Arg{ .tag = .filter_type, .short = 't', .long = "filter-filetype",
-		.args = &.{"TYPE"},
-		.desc = "Filter output by `TYPE` filetype. Can be repeated to add more filters.",
+		.args = &.{"TYPE[{,TYPE}...]"},
+		.desc = "Filter output by `TYPE` filetype.",
 	},
 	Arg{ .tag = .omit_types, .short = 'T', .long = "print-types",
 		.desc = "Do not show filetype after each comparison result.",
@@ -144,7 +147,7 @@ const Options = struct {
 		std.debug.assert(params.len > 0);
 		const len = arg.len();
 		if (len > params.len - 1) return ProgramError.BadArgCount;
-		sw: switch (arg.tag) {
+		switch (arg.tag) {
 			.set_count => self.set_count = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 			.zero => self.delimiter = 0,
 			.recurse => self.recurse = true,
@@ -152,32 +155,8 @@ const Options = struct {
 			.omit_types => self.omit_types = true,
 			.print_help => self.helping_out = true,
 			.omit_result => self.omit_result = true,
-			.filter => {
-				if (self.filterResults) |*filterResults| {
-					const fields = @typeInfo(Cmp.ResultTag).@"enum".field_values;
-					inline for (result_mapping, 0..) |str, i| if (std.mem.eql(u8, str, params[1])) {
-						try filterResults.put(@fromBackingInt(fields[i]), {});
-						break :sw;
-					};
-					return ProgramError.UnrecognizedFilter;
-				} else {
-					self.filterResults = .init(self.arena);
-					continue :sw .filter;
-				}
-			},
-			.filter_type => {
-				if (self.filterKinds) |*filterKinds| {
-					const fields = @typeInfo(Io.File.Kind).@"enum".field_values;
-					inline for (file_kind_mapping, 0..) |str, i| if (str[0] == params[1][0]) {
-						try filterKinds.put(@fromBackingInt(fields[i]), {});
-						break :sw;
-					};
-					return ProgramError.UnrecognizedFilter;
-				} else {
-					self.filterKinds = .init(self.arena);
-					continue :sw .filter_type;
-				}
-			},
+			.filter => try self.filterAdd(.filter, params[1]),
+			.filter_type => try self.filterAdd(.filter_type, params[1]),
 			.quiet => self.quiet = true,
 			.more_quiet => {
 				self.quiet = true;
@@ -186,10 +165,31 @@ const Options = struct {
 			.prefix => self.prefix = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 		}
 	}
+
+	fn filterAdd(self: *Self, comptime tag: ArgTag, param: []const u8) !void {
+		const mapping = if (tag == .filter) result_mapping else file_kind_mapping;
+		const filter = &if (tag == .filter) self.filterResults else self.filterKinds;
+		const T = if (tag == .filter) Cmp.ResultTag else Io.File.Kind;
+		const fields = @typeInfo(T).@"enum".field_values;
+		if (filter.*) |*fil| {
+			var strIter = std.mem.splitAny(u8, param, delimiters);
+			outer: while (strIter.next()) |str| {
+				inline for (mapping, 0..) |realstr, i| if (std.mem.eql(u8, realstr, str)) {
+					try fil.put(@fromBackingInt(fields[i]), {});
+					continue :outer;
+				};
+				return ProgramError.UnrecognizedFilter;
+			}
+		} else {
+			filter.* = .init(self.arena);
+			try self.filterAdd(tag, param);
+		}
+	}
+
 };
 
 fn printHelp() void {
-	std.debug.print("Usage: \n{s} [OPTION]... FILE1 FILE2 [FILE]...\n\nOptions:\n", .{programName});
+	std.debug.print("Usage:\n{s} [OPTION]... FILE1 FILE2 [FILE]...\n\nOptions:\n", .{programName});
 	for (arguments) |arg| {
 		if (arg.short != 0) std.debug.print("-{c}", .{arg.short});
 		if (arg.long.len > 0) {
@@ -201,11 +201,13 @@ fn printHelp() void {
 		}
 		std.debug.print("\n    {s}\n", .{arg.desc});
 	}
-	std.debug.print("\nPossible RESULT names:", .{});
-	for (result_mapping) |str| std.debug.print("\n    {s}", .{str});
-	std.debug.print("\n\nPossible TYPE names:", .{});
-	for (file_kind_mapping) |str| std.debug.print("\n    {s}", .{str});
-	std.debug.print("\nTYPE can also be matched by only using the first character.\n", .{});
+	std.debug.print("\nFilter information:\n\n", .{});
+	std.debug.print("Possible RESULT names:\n", .{});
+	for (result_mapping) |str| std.debug.print("    {s}\n", .{str});
+	std.debug.print("Possible TYPE names:\n", .{});
+	for (file_kind_mapping) |str| std.debug.print("    {s}\n", .{str});
+	std.debug.print("TYPE can also be matched by only using the first character.\n", .{});
+	std.debug.print("\nFilter names can be delimited with the following characters: `" ++ delimiters ++ "`\n", .{});
 }
 
 // getopts style parsing. any potential further options are ignored after seeing any non-option arguments.
@@ -378,12 +380,12 @@ fn iteratifier(iter: anytype, writer: *Io.Writer, strings: []const []const u8) !
 	defer iterV.deinit();
 	while (try iterV.next()) |res| {
 		if (filterer(res)) {
-			if (options.prefix) |j| try writer.print("{s}/", .{strings[j]});
 			if (!options.omit_result) {
 				try printResult(writer, res, strings);
-				try writer.print(": {s}{c}", .{try iterV.nameFull(), options.delimiter});
-			} else
-				try writer.print("{s}{c}", .{try iterV.nameFull(), options.delimiter});
+				try writer.print(": ", .{});
+			}
+			if (options.prefix) |j| try writer.print("{s}/", .{strings[j]});
+			try writer.print("{s}{c}", .{try iterV.nameFull(), options.delimiter});
 			try writer.flush();
 		}
 	}
