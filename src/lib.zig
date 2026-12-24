@@ -305,6 +305,9 @@ pub const IteratorOpts = struct {
 	/// Directory results will be deferred until they end, Kind of like lazy depth-first-search.
 	/// Useful for `rmdir`. Implies store_names.
 	dirs_emit_on_exit: bool = false,
+	/// Choose to iterate through hardlinked directories.
+	/// Useful if there are different mountpoints located below the respective dirs.
+	enter_hardlink_dirs: bool = false,
 };
 
 /// Run `compare()` on `input`, and if result == .directory, create an `Iterator`.
@@ -414,7 +417,8 @@ pub fn Iterator(InputT: type, comptime Opts: IteratorOpts) type {
 						.name = self.dentry.name,
 						.dirs = self.current.branches,
 					});
-					if (result == .directory) {
+					if (result == .directory or (Opts.enter_hardlink_dirs
+					and result == .link and result.link == .directory)) {
 						if (Opts.dirs_emit_on_exit) continue :sw .dir_enter
 						else self.info = .dir_enter;
 					}

@@ -325,9 +325,9 @@ fn mainWrapper(init: std.process.Init) !void {
 				try writer.print("{c}", .{options.delimiter});
 			}
 
-			if (out == .directory) {
-				const dfs = Cmp.IteratorOpts{.dirs_emit_on_exit = true};
-				const notdfs = Cmp.IteratorOpts{.store_names = true};
+			if (out == .directory or (out == .link and out.link == .directory)) {
+				const dfs = Cmp.IteratorOpts{.enter_hardlink_dirs = true, .dirs_emit_on_exit = true};
+				const notdfs = Cmp.IteratorOpts{.enter_hardlink_dirs = true, .store_names = true};
 				try if (options.dfs)
 					iteratifier(try Cmp.iteratorInit(dfs, gpa, io, input),
 					writer, strings[i..])
@@ -382,7 +382,7 @@ fn iteratifier(iter: anytype, writer: *Io.Writer, strings: []const []const u8) !
 		if (filterer(res)) {
 			if (!options.omit_result) {
 				try printResult(writer, res, strings);
-				try writer.print(": ", .{});
+				try writer.print(" ", .{});
 			}
 			if (options.prefix) |j| try writer.print("{s}/", .{strings[j]});
 			try writer.print("{s}{c}", .{try iterV.nameFull(), options.delimiter});
