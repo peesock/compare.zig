@@ -77,26 +77,26 @@ Usage:
 Options:
 -s, --set-count NUM
     How many files to compare at once. NUM must be 0 or >= 2.
--r, --recursive
+-R, --recursive
     Recursively compare files down sets of directories, using the first dir as a baseline.
 -d, --emit-dirs-on-exit
     Emit directory results only when exiting them in recursive mode, like DFS.
 -0
     Sets output delimiter to `\0` instead of newline.
--f, --filter RESULT[{,RESULT}...]
+-F, --filter RESULT[{,RESULT}...]
     Filter output by RESULT type.
--t, --filter-type TYPE[{,TYPE}...]
+-T, --filter-type TYPE[{,TYPE}...]
     Filter output by TYPE filetype.
--o, --omit-types
-    Do not print filetype.
--O, --omit-result
-    Do not print comparison results at all in recursive mode.
--q, --quiet
-    Do not print input file headers.
--Q
-    Equivalent to `-q` and `-O`.
+-t, --print-type
+    Print file type (where applicable) with the result.
+-r, --print-result
+    Print results in recursive mode.
+-H, --headers
+    Print indexed input file paths for each comparison.
+-v, --verbose
+    Equivalent to `-Hrt`
 -p, --prefix NUM
-    Prepend the file argument as indexed by NUM to file paths emitted by recursive mode.
+    Prepend the input file path as indexed by NUM to paths emitted by recursive mode.
 -h, --help
     Print this help message.
 

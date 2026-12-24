@@ -56,17 +56,17 @@ const ProgramError = error {
 };
 
 const ArgTag = enum {
+	print_help,
 	set_count,
 	zero,
 	recurse,
 	dfs,
-	omit_types,
-	print_help,
-	omit_result,
+	print_type,
+	print_result,
+	print_headers,
 	filter,
 	filter_type,
-	quiet,
-	more_quiet,
+	verbose,
 	prefix,
 };
 
@@ -89,7 +89,7 @@ const arguments = [_]Arg {
 		.args = &.{"NUM"},
 		.desc = "How many files to compare at once. NUM must be 0 or >= 2.",
 	},
-	Arg{ .tag = .recurse, .short = 'r', .long = "recursive",
+	Arg{ .tag = .recurse, .short = 'R', .long = "recursive",
 		.desc = "Recursively compare files down sets of directories, using the first dir as a baseline.",
 	},
 	Arg{ .tag = .dfs, .short = 'd', .long = "emit-dirs-on-exit",
@@ -98,29 +98,29 @@ const arguments = [_]Arg {
 	Arg{ .tag = .zero, .short = '0',
 		.desc = "Sets output delimiter to `\\0` instead of newline.",
 	},
-	Arg{ .tag = .filter, .short = 'f', .long = "filter",
+	Arg{ .tag = .filter, .short = 'F', .long = "filter",
 		.args = &.{"RESULT[{,RESULT}...]"},
 		.desc = "Filter output by RESULT type.",
 	},
-	Arg{ .tag = .filter_type, .short = 't', .long = "filter-type",
+	Arg{ .tag = .filter_type, .short = 'T', .long = "filter-type",
 		.args = &.{"TYPE[{,TYPE}...]"},
 		.desc = "Filter output by TYPE filetype.",
 	},
-	Arg{ .tag = .omit_types, .short = 'o', .long = "omit-types",
-		.desc = "Do not print filetype.",
+	Arg{ .tag = .print_type, .short = 't', .long = "print-type",
+		.desc = "Print file type (where applicable) with the result.",
 	},
-	Arg{ .tag = .omit_result, .short = 'O', .long = "omit-result",
-		.desc = "Do not print comparison results at all in recursive mode.",
+	Arg{ .tag = .print_result, .short = 'r', .long = "print-result",
+		.desc = "Print results in recursive mode.",
 	},
-	Arg{ .tag = .quiet, .short = 'q', .long = "quiet",
-		.desc = "Do not print input file headers.",
+	Arg{ .tag = .print_headers, .short = 'H', .long = "headers",
+		.desc = "Print indexed input file paths for each comparison.",
 	},
-	Arg{ .tag = .more_quiet, .short = 'Q',
-		.desc = "Equivalent to `-q` and `-O`.",
+	Arg{ .tag = .verbose, .short = 'v', .long = "verbose",
+		.desc = "Equivalent to `-Hrt`.",
 	},
 	Arg{ .tag = .prefix, .short = 'p', .long = "prefix",
 		.args = &.{"NUM"},
-		.desc = "Prepend the file argument as indexed by NUM to file paths emitted by recursive mode.",
+		.desc = "Prepend the input file path as indexed by NUM to paths emitted by recursive mode.",
 	},
 	Arg{ .tag = .print_help, .short = 'h', .long = "help",
 		.desc = "Print this help message.",
@@ -129,16 +129,16 @@ const arguments = [_]Arg {
 
 const Options = struct {
 	arena: std.mem.Allocator,
+	helping_out: bool = false,
 	set_count: usize = 0,
 	delimiter: u8 = '\n',
 	recurse: bool = false,
 	dfs: bool = false,
-	omit_types: bool = false,
-	helping_out: bool = false,
-	omit_result: bool = false,
+	print_type: bool = false,
+	print_result: bool = false,
+	print_headers: bool = false,
 	filterResults: ?std.AutoHashMap(Cmp.ResultTag, void) = null,
 	filterKinds: ?std.AutoHashMap(Io.File.Kind, void) = null,
-	quiet: bool = false,
 	prefix: ?usize = null,
 
 	const Self = @This();
@@ -148,19 +148,20 @@ const Options = struct {
 		const len = arg.len();
 		if (len > params.len - 1) return ProgramError.BadArgCount;
 		switch (arg.tag) {
+			.print_help => self.helping_out = true,
 			.set_count => self.set_count = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 			.zero => self.delimiter = 0,
 			.recurse => self.recurse = true,
 			.dfs => self.dfs = true,
-			.omit_types => self.omit_types = true,
-			.print_help => self.helping_out = true,
-			.omit_result => self.omit_result = true,
+			.print_type => self.print_type = true,
+			.print_result => self.print_result = true,
+			.print_headers => self.print_headers = true,
 			.filter => try self.filterAdd(.filter, params[1]),
 			.filter_type => try self.filterAdd(.filter_type, params[1]),
-			.quiet => self.quiet = true,
-			.more_quiet => {
-				self.quiet = true;
-				self.omit_result = true;
+			.verbose => {
+				self.print_headers = true;
+				self.print_result = true;
+				self.print_type = true;
 			},
 			.prefix => self.prefix = std.fmt.parseUnsigned(u16, params[1], 10) catch return ProgramError.BadNumber,
 		}
@@ -316,11 +317,11 @@ fn mainWrapper(init: std.process.Init) !void {
 		const input = .{.dir = cwd, .names = strings[i..][0..options.set_count]};
 		out = try Cmp.compare(arena, io, input);
 
-		if (!options.quiet) for (strings[i..][0..options.set_count], 0..options.set_count) |str, n|
+		if (options.print_headers) for (strings[i..][0..options.set_count], 0..options.set_count) |str, n|
 			try writer.print("{d} {s}{c}", .{n, str, options.delimiter});
 
 		if (options.recurse) {
-			if (!options.quiet) {
+			if (options.print_headers) {
 				try printResult(writer, out, strings[i..]);
 				try writer.print("{c}", .{options.delimiter});
 			}
@@ -380,7 +381,7 @@ fn iteratifier(iter: anytype, writer: *Io.Writer, strings: []const []const u8) !
 	defer iterV.deinit();
 	while (try iterV.next()) |res| {
 		if (filterer(res)) {
-			if (!options.omit_result) {
+			if (options.print_result) {
 				try printResult(writer, res, strings);
 				try writer.print(" ", .{});
 			}
@@ -423,7 +424,7 @@ fn printResult(writer: *Io.Writer, res: Cmp.Result, names: []const []const u8) !
 		.err => |err| try writer.print("error {s}", .{@errorName(err.@"0")}),
 		else => |val| {
 			try writer.print("{s}", .{result_mapping[utils.enumIndex(res)]});
-			if (!options.omit_types) if (getKind(val)) |kind| {
+			if (options.print_type) if (getKind(val)) |kind| {
 				try writer.print(" {s}", .{file_kind_mapping[utils.enumIndex(kind)]});
 			};
 		}
